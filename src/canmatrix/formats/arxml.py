@@ -375,6 +375,22 @@ def create_sub_element(parent, element_name, text=None, dest=None):
         sn.set("DEST", dest)
     return sn
 
+def add_base_type(elements, signal):
+    # type: (_Element, Signal.Signal) -> str
+    """Create the SW-BASE-TYPE of a signal if it does not exist yet, and return its name."""
+    base_type, size = get_base_type_of_signal(signal)
+    if not element_exists(elements, 'SW-BASE-TYPE', base_type):
+        sw_base_type = create_sub_element(elements, 'SW-BASE-TYPE')
+        create_sub_element(sw_base_type, 'SHORT-NAME', base_type)
+        create_sub_element(sw_base_type, 'CATEGORY', 'FIXED_LENGTH')
+        create_sub_element(sw_base_type, 'BASE-TYPE-SIZE', str(size))
+        if signal.is_float:
+            create_sub_element(sw_base_type, 'BASE-TYPE-ENCODING', 'IEEE754')
+        else:
+            create_sub_element(sw_base_type, 'BASE-TYPE-ENCODING', '2C' if signal.is_signed else 'NONE')
+    return base_type
+
+
 def element_exists(parent, element_name, short_name):
     for element in parent.iter(element_name):
         for item in element.iter('SHORT-NAME'):
@@ -884,10 +900,12 @@ def dump(dbs, f, **options):
                             encoding.text = "DOUBLE"
                         else:
                             encoding.text = "SINGLE"
+                    base_type = add_base_type(get_elements_for_path(ar_package, "BaseTypes/"), signal)
+                    create_sub_element(sw_data_def_props, 'BASE-TYPE-REF', dest='SW-BASE-TYPE',
+                                       text="/DataType/BaseTypes/{}".format(base_type))
                     compu_method_ref = create_sub_element(sw_data_def_props, 'COMPU-METHOD-REF', dest='COMPU-METHOD',
                                                           text="/DataType/Semantics/{}".format(signal_paths[id(signal)]))
     else:
-        created_types = []  # type: typing.List[str]
         for name in dbs:
             db = dbs[name]
             for frame in db.frames:
@@ -895,17 +913,7 @@ def dump(dbs, f, **options):
                     continue
 
                 for signal in frame.signals:
-                    create_type, size = get_base_type_of_signal(signal)
-                    if create_type not in created_types:
-                        created_types.append(create_type)
-                        sw_base_type = create_sub_element(elements, 'SW-BASE-TYPE')
-                        create_sub_element(sw_base_type, 'SHORT-NAME', create_type)
-                        create_sub_element(sw_base_type, 'CATEGORY', 'FIXED_LENGTH')
-                        create_sub_element(sw_base_type, 'BASE-TYPE-SIZE', str(size))
-                        if signal.is_float:
-                            create_sub_element(sw_base_type, 'BASE-TYPE-ENCODING', 'IEEE754')
-                        else:
-                            create_sub_element(sw_base_type, 'BASE-TYPE-ENCODING', '2C' if signal.is_signed else 'NONE')
+                    add_base_type(elements, signal)
 
     subpackages = get_sub_packages(ar_package)
     ar_package = create_sub_element(subpackages, 'AR-PACKAGE')
@@ -1465,6 +1473,8 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
             lower = ea.get_child(datatype, "LOWER-LIMIT")
             upper = ea.get_child(datatype, "UPPER-LIMIT")
             type_encoding = ea.get_child(datatype, "ENCODING")
+            if type_encoding is not None:
+                type_encoding = type_encoding.text
 
         if lower is not None and upper is not None:
             signal_min = float_factory(lower.text)
@@ -1527,8 +1537,7 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
         elif base_type is not None:
             (is_signed, is_float) = eval_type_of_signal(type_encoding, base_type, ea)
         else:
-            is_signed = False
-            is_float = False
+            (is_signed, is_float) = eval_type_of_signal(type_encoding, None, ea)
 
         unit_element = ea.follow_ref(isignal, "UNIT-REF")
         display_name = ea.get_child(unit_element, "DISPLAY-NAME")

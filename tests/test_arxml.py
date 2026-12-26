@@ -163,6 +163,26 @@ def test_arxml_3_roundtrip():
     assert frames["FRAME_testFrame2"].arbitration_id.id == 2
 
 
+def test_arxml_3_roundtrip_keeps_type():
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(1), size=64, is_fd=True)
+    types = [("Signed", 12, True, False), ("Unsigned", 12, False, False), ("Signed2", 10, True, False),
+             ("Single", 32, True, True), ("Double", 64, True, True)]
+    for number, (name, size, is_signed, is_float) in enumerate(types):
+        frame.add_signal(canmatrix.Signal(name, start_bit=64 * number, size=size, is_signed=is_signed,
+                                          is_float=is_float))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion="3.2.3")
+
+    loaded = canmatrix.formats.loads_flat(out.getvalue(), "arxml").frames[0]
+    assert [(sig.name, sig.size, sig.is_signed, sig.is_float) for sig in loaded.signals] == types
+    data = frame.encode({"Signed": -5, "Unsigned": 4095, "Signed2": -1, "Single": -1.5, "Double": 2.25})
+    assert [value.raw_value for value in loaded.decode(data).values()] == [-5, 4095, -1, -1.5, 2.25]
+
+
 @pytest.mark.parametrize("ar_version", ["4.1.0", "3.2.3"])
 def test_arxml_export_keeps_scaling_precision(ar_version):
     import io
