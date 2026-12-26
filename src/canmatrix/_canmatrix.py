@@ -231,6 +231,8 @@ class CanMatrix(object):
             self.frame_defines[name].set_default(value)
         if name in self.ecu_defines:
             self.ecu_defines[name].set_default(value)
+        if name in self.env_defines:
+            self.env_defines[name].set_default(value)
         if name in self.global_defines:
             self.global_defines[name].set_default(value)
 
