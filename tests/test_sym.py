@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import decimal
 import io
 import struct
 import sys
@@ -221,6 +222,69 @@ def test_unterminated_enum():
         assert isinstance(matrix.load_errors[0], EOFError)
     else:
         assert isinstance(matrix.load_errors[0], StopIteration)
+
+
+def test_read_version_6():
+    """Version 6 defines signals in an own section and gives only the start bit in the frames."""
+    f = io.BytesIO(textwrap.dedent(u"""\
+        FormatVersion=6.0 // Do not edit this line!
+        Title="Example"
+
+        {ENUMS}
+        Enum=Gear(0="neutral", 1="first", // more in the next line
+          2="second") // all gears
+        Enum=Empty()
+
+        {SENDRECEIVE}
+
+        ["Engine"]
+        ID=1ABCDEFh // engine data
+        Type=FDExtended
+        Len=12
+        CycleTime=100 -p
+        Sig="Speed" 0
+        Sig="Gear" 16
+        Sig="Torque" 32
+        Sig="Temp" 64
+
+        ["Page"]
+        ID=123h
+        Len=4
+        Mux="First" 0,8 1
+        Sig="Speed" 8
+
+        ["Page"]
+        Len=4
+        Mux="Second" 0,8 2
+        Sig="Gear" 8
+
+        {SIGNALS}
+        Sig="Speed" unsigned 16 /u:"km/h" /f:0.1 /max:250 // vehicle speed
+        Sig="Gear" unsigned 4 /e:Gear
+        Sig="Torque" signed 12 -m /u:Nm /o:5
+        Sig="Temp" float /min:-40 /max:150
+        """).encode("iso-8859-1"))
+
+    matrix = canmatrix.formats.sym.load(f)
+
+    assert matrix.load_errors == []
+    engine, page = matrix.frames
+    assert (engine.arbitration_id.id, engine.arbitration_id.extended) == (0x1ABCDEF, True)
+    assert (engine.size, engine.is_fd, engine.cycle_time, engine.comment) == (12, True, 100, "engine data")
+    assert [(s.name, s.start_bit, s.size, s.is_little_endian, s.is_signed, s.is_float) for s in engine.signals] == [
+        ("Speed", 0, 16, True, False, False),
+        ("Gear", 16, 4, True, False, False),
+        ("Torque", 32, 12, False, True, False),
+        ("Temp", 64, 32, True, False, True),
+    ]
+    speed, gear, torque, temp = engine.signals
+    assert (speed.unit, speed.factor, speed.max, speed.comment) == ("km/h", decimal.Decimal("0.1"), 250, "vehicle speed")
+    assert gear.values == {0: "neutral", 1: "first", 2: "second"}
+    assert (torque.unit, torque.offset) == ("Nm", 5)
+    assert (temp.min, temp.max) == (-40, 150)
+    assert (page.size, page.is_fd) == (4, False)
+    assert [(s.name, s.start_bit, s.size, s.multiplex) for s in page.signals] == [
+        ("Page_MUX", 0, 8, "Multiplexor"), ("Speed", 8, 16, 1), ("Gear", 8, 4, 2)]
 
 
 def test_title_read_and_write():
