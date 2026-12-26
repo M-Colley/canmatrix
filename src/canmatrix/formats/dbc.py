@@ -336,6 +336,15 @@ def dump(in_db, f, **options):
         if len(frame.transmitters) > 1:
             f.write(("BO_TX_BU_ %d : %s;\n" % (frame.arbitration_id.to_compound_integer(), ','.join(frame.transmitters))).encode(dbc_export_encoding, ignore_encoding_errors))
 
+    # environment variables, before the attributes and values that refer to them
+    for env_var_name in db.env_vars:
+        env_var = db.env_vars[env_var_name]
+        f.write(("EV_ {0} : {1} [{2}|{3}] \"{4}\" {5} {6} {7} {8};\n".format(
+            env_var_name, env_var["varType"], env_var["min"],
+            env_var["max"], env_var["unit"], env_var["initialValue"],
+            env_var["evId"], env_var["accessType"],
+            ",".join(env_var["accessNodes"]))).encode(dbc_export_encoding, ignore_encoding_errors))
+
     # frame comments
     # wow, there are dbcs where comments are encoded with other coding than rest of dbc...
     for frame in db.frames:
@@ -421,8 +430,10 @@ def dump(in_db, f, **options):
     for env_var_name, env_var in db.env_vars.items():
         if "attributes" in env_var:
             for attribute, value in env_var["attributes"].items():
-                f.write(create_attribute_string(attribute, "EV_", "", value,
-                                                db.env_defines[attribute].type == "STRING").encode(dbc_export_encoding, ignore_encoding_errors))
+                # the loader keeps the quotes of these texts
+                add_quotes = db.env_defines[attribute].type == "STRING" and not value.startswith('"')
+                f.write(create_attribute_string(attribute, "EV_", env_var_name, value,
+                                                add_quotes).encode(dbc_export_encoding, ignore_encoding_errors))
 
     # signal-values:
     for frame in db.frames:
@@ -439,6 +450,12 @@ def dump(in_db, f, **options):
                         (' ' + str(attr_name) + ' "' + val + '"').encode(dbc_export_encoding, ignore_encoding_errors))
 
                 f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
+
+    # values of environment variables:
+    for env_var_name, env_var in db.env_vars.items():
+        if env_var.get("values"):
+            values = "".join(' {} "{}"'.format(key, val.replace('"', '\\"')) for key, val in env_var["values"].items())
+            f.write("VAL_ {}{};\n".format(env_var_name, values).encode(dbc_export_encoding, ignore_encoding_errors))
 
     # SIG_VALTYPE
     for frame in db.frames:
@@ -468,14 +485,6 @@ def dump(in_db, f, **options):
                     f.write((", ".join(["%d-%d" % (a, b) for a, b in signal.mux_val_grp])).encode(dbc_export_encoding, ignore_encoding_errors))
 
                     f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
-
-    for env_var_name in db.env_vars:
-        env_var = db.env_vars[env_var_name]
-        f.write(("EV_ {0} : {1} [{2}|{3}] \"{4}\" {5} {6} {7} {8};\n".format(
-            env_var_name, env_var["varType"], env_var["min"],
-            env_var["max"], env_var["unit"], env_var["initialValue"],
-            env_var["evId"], env_var["accessType"],
-            ",".join(env_var["accessNodes"]))).encode(dbc_export_encoding, ignore_encoding_errors))
 
 
 class _FollowUps(object):

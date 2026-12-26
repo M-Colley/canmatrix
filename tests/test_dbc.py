@@ -221,7 +221,8 @@ def test_long_envvar_name_imports():
             assert len(line.split()[1]) <= 32
             name_found = True
         if line.strip().startswith("BA_ "):
-            assert line.split()[3][1:-2] == long_envvar_name
+            assert line.split()[3] == long_envvar_name[:32]
+            assert line.split()[4][1:-2] == long_envvar_name
             long_name_found = True
     assert long_name_found is True
     assert name_found is True
@@ -780,6 +781,31 @@ def test_env_var_with_val():
     assert len(var['values']) == 4
     assert var['values']['0'] == 'on'
     assert var['values']['1'] == 'off'
+
+
+def test_export_env_var_attributes_and_values():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+        EV_ Temperature: 1 [-40|125] "degC" 20 3 DUMMY_NODE_VECTOR0 Vector__XXX;
+        BA_DEF_ EV_ "Kind" STRING ;
+        BA_DEF_ EV_ "Priority" INT 0 10;
+        BA_DEF_DEF_ "Priority" 5;
+        BA_ "Kind" EV_ Temperature "outside sensor";
+        BA_ "Priority" EV_ Temperature 7;
+        VAL_ Temperature 126 "not \\"valid\\"" 127 "error" ;
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    lines = outdbc.getvalue().decode('utf8').splitlines()
+    assert 'BA_DEF_DEF_ "Priority" 5;' in lines
+    assert 'BA_ "Kind" EV_ Temperature "outside sensor";' in lines
+    assert 'BA_ "Priority" EV_ Temperature 7;' in lines
+    outdbc.seek(0)
+    env_vars = canmatrix.formats.dbc.load(outdbc).env_vars
+    assert env_vars == matrix.env_vars
+    assert env_vars["Temperature"]["values"] == {'126': 'not "valid"', '127': 'error'}
 
 
 def test_ecu_attribute_for_unknown_ecu():
