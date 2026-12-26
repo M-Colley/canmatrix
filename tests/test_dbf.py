@@ -85,6 +85,23 @@ def test_extended_frame_round_trip():
 
 
 
+def test_comments_round_trip():
+    db = CanMatrix()
+    db.add_ecu(canmatrix.Ecu("Sender"))
+    db.ecus[0].add_comment('board 1; board 2')
+    frame = Frame("Msg", arbitration_id=ArbitrationId(1), size=8, transmitters=["Sender"], comment='on; "cyclic" message')
+    frame.add_signal(Signal("Real power", size=8, comment="positive: load; negative: source"))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "dbf")
+
+    loaded = canmatrix.formats.loads_flat(out.getvalue(), "dbf")
+
+    assert loaded.ecus[0].comment == 'board 1; board 2'
+    assert loaded.frames[0].comment == 'on; "cyclic" message'
+    assert loaded.frames[0].signal_by_name("Real power").comment == "positive: load; negative: source"
+
+
 def test_import_attribute_values_without_quotes():
     dbf = io.BytesIO(textwrap.dedent(u'''\
         [START_MSG] testFrame,291,8,1,1,S,testBU
