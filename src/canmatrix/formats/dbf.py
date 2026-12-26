@@ -143,8 +143,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     "[END_DESC_SIG]") or line.startswith("[END_DESC]"):
                 mode = ''
             else:
-                (bo_id, tem_s, signal_name, comment) = line.split(' ', 3)
-                comment = comment.replace('"', '').replace(';', '')
+                # the name can contain spaces, the comment starts with a quote
+                (bo_id, tem_s, signal_name, comment) = re.match(r'(\S+) (\S+) ([^"]+) (.*)', line).groups()
+                comment = comment.strip('";')
                 db.frame_by_id(_arbitration_id(bo_id, tem_s)).signal_by_name(
                     signal_name).add_comment(comment)
 
@@ -154,7 +155,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bu_name, comment) = line.split(' ', 1)
-                comment = comment.replace('"', '').replace(';', '')
+                comment = comment.strip('";')
                 db.ecu_by_name(bu_name).add_comment(comment)
 
         if mode == 'FrameDescription':
@@ -163,7 +164,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bo_id, tem_s, comment) = line.split(' ', 2)
-                comment = comment.replace('"', '').replace(';', '')
+                comment = comment.strip('";')
                 frame = db.frame_by_id(_arbitration_id(bo_id, tem_s))
                 if frame:
                     frame.add_comment(comment)
