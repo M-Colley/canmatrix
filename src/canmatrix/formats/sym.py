@@ -25,6 +25,7 @@
 
 import collections
 import decimal
+import io
 import logging
 import sys
 import typing
@@ -319,6 +320,34 @@ Title=\"{}\"
     f.write(output.encode(sym_encoding, ignore_encoding_errors))
 
 
+# types without a length in the section {SIGNALS} of version 6
+TYPE_LENGTHS = {'bit': '1', 'char': '8', 'float': '32', 'double': '64'}
+
+
+def get_signal_definitions(text):
+    # type: (str) -> typing.Dict[str, typing.Tuple[typing.List[str], str]]
+    """Read the section {SIGNALS} of version 6, which can also follow the frames.
+
+    :return: name of the signal -> (type, length and switches, comment)"""
+    definitions = {}
+    in_signals = False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith('{'):
+            in_signals = line.startswith('{SIGNALS}')
+        elif in_signals and line.startswith('Sig='):
+            line, _, comment = line[4:].partition('//')
+            try:
+                fields = canmatrix.utils.quote_aware_space_split(line)
+                if fields[1] in TYPE_LENGTHS:
+                    fields.insert(2, TYPE_LENGTHS[fields[1]])
+            except (IndexError, ValueError):
+                # the frames that use the signal add the load error
+                continue
+            definitions[fields[0]] = (fields[1:], comment.strip())
+    return definitions
+
+
 def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatrix
     if 'symImportEncoding' in options:
         sym_import_encoding = options["symImportEncoding"]
@@ -330,7 +359,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     float_factory = FloatFactory.get_float_factory()
 
     class Mode(object):
-        glob, enums, send, sendReceive, receive = list(range(5))
+        glob, enums, send, sendReceive, receive, signals = list(range(6))
     mode = Mode.glob
 
     frame_name = ""
@@ -342,6 +371,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     db.add_signal_defines("HexadecimalOutput", 'BOOL False True')
     db.add_signal_defines("DisplayDecimalPlaces", 'INT 0 65535')
     db.add_signal_defines("LongName", 'STR')
+
+    content = f.read()
+    signal_definitions = get_signal_definitions(content.decode(sym_import_encoding))
+    f = io.BytesIO(content)
 
     for line_count, line in enumerate(f, 1):
         try:
@@ -358,6 +391,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             if line[0:7] == "{ENUMS}":
                 mode = Mode.enums
                 continue
+            if line.startswith("{SIGNALS}"):
+                mode = Mode.signals
+                continue
             if line[0:6] == "{SEND}":
                 mode = Mode.send
                 continue
@@ -372,24 +408,22 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 # just ignore headers...
                 continue
             elif mode == Mode.enums:
-                line = line.strip()
-                if line.startswith('enum'):
+                line = line.split('//')[0].strip()
+                if line.lower().startswith('enum'):
                     while not line[5:].strip().endswith(')'):
-                        line = line.split('//')[0]
                         if sys.version_info > (3, 0):  # is there a clean way to to it?
                             next_line = f.readline().decode(sym_import_encoding)
                         else:
                             next_line = next(f).decode(sym_import_encoding)
                         if next_line == "":
                             raise EOFError("Reached EOF before finding terminator for enum :\"{}\"".format(line))
-                        line += next_line.strip()
-                    line = line.split('//')[0]
+                        line += next_line.split('//')[0].strip()
                     temp_array = line[5:].strip().rstrip(')').split('(', 1)
                     val_table_name = temp_array[0]
                     split = canmatrix.utils.quote_aware_comma_split(temp_array[1])
                     temp_array = [s.rstrip(',') for s in split]
                     temp_val_table = {}
-                    for entry in temp_array:
+                    for entry in filter(None, temp_array):
                         temp_val_table[entry.split('=')[0].strip()] = entry.split('=')[
                             1].replace('"', '').strip()
                     db.add_value_table(val_table_name, temp_val_table)
@@ -419,7 +453,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         )
 
                 # key value:
-                elif line.startswith('Var') or line.startswith('Mux'):
+                elif line.startswith(('Var', 'Mux', 'Sig')):
                     tmp_mux = line[:3]
                     line = line[4:]
                     # comment = ""
@@ -435,6 +469,12 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
 
                     temp_array = canmatrix.utils.quote_aware_space_split(line)
                     sig_name = temp_array[0]
+                    if tmp_mux == "Sig":
+                        # version 6: only the start bit is given here
+                        fields, signal_comment = signal_definitions[sig_name]
+                        comment = comment or signal_comment
+                        position = "{},{}".format(temp_array[1] if len(temp_array) > 1 else 0, fields[1])
+                        temp_array = [sig_name, fields[0], position] + fields[2:]
 
                     is_float = False
                     is_ascii = False
@@ -623,13 +663,16 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     frame.arbitration_id.id = int(line.split('=')[1].strip()[:-1], 16)
                     frame.add_comment(comment)
                 elif line.startswith('Type'):
-                    if line.split('=')[1][:8] == "Extended":
+                    frame_type = line.split('=')[1].strip()
+                    if frame_type.startswith(("Extended", "FDExtended")):
                         frame.arbitration_id.extended = 1
-                elif line.startswith('DLC'):
+                    frame.is_fd = frame_type.startswith("FD")
+                elif line.startswith(('DLC', 'Len')):
                     frame.size = int(line.split('=')[1])
 
                 elif line.startswith('CycleTime'):
-                    frame.cycle_time = int(line.split('=')[1].strip())
+                    # the time can be followed by the switch -p
+                    frame.cycle_time = int(line.split('=')[1].split()[0])
                 #        else:
                 #                print line
                 # else:
