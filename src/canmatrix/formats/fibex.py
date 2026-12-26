@@ -485,7 +485,7 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
                 unit = fe.selector(compu_method, ">!UNIT-REF")
                 if len(unit) > 0:
                     try:
-                        sig.unit = fe.selector(unit[0], "!DISPLAY-NAME")[0].text
+                        sig.unit = fe.selector(unit[0], "!DISPLAY-NAME")[0].text or ""
                     except:
                         pass
             elif len(category) > 0 and category[0].text == "TEXTTABLE":

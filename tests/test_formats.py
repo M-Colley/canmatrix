@@ -326,6 +326,21 @@ def test_fibex_float_and_range_roundtrip():
         "Single": 1.5, "Double": -2.5, "Scaled": 500, "Inverted": 5}
 
 
+@pytest.mark.parametrize("extension", ["dbf", "kcd", "sym", "csv", "xls", "xlsx"])
+def test_fibex_without_unit_can_be_converted(extension, tmp_path):
+    matrix = CanMatrix()
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(1), size=8)
+    frame.add_signal(canmatrix.Signal("Sig", size=8))
+    matrix.add_frame(frame)
+    exported = io.BytesIO()
+    canmatrix.formats.dump(matrix, exported, "fibex")
+
+    loaded = canmatrix.formats.loads_flat(exported.getvalue(), "fibex")
+
+    assert loaded.frames[0].signals[0].unit == ""
+    canmatrix.formats.dumpp({"": loaded}, str(tmp_path / "converted.{}".format(extension)))
+
+
 def test_fibex_missing_range_is_computed():
     lxml_etree = pytest.importorskip("lxml.etree")
     db = canmatrix.CanMatrix()
