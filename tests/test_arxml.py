@@ -77,6 +77,22 @@ def test_arxml_export_keeps_signedness():
     assert decoded["Unsigned"].raw_value == 255
 
 
+@pytest.mark.parametrize("ar_version", ["3.2.3", "4.1.0"])
+def test_arxml_export_can_fd_behavior(ar_version):
+    import io
+
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(0x123), size=64, is_fd=True))
+    outfile = io.BytesIO()
+    canmatrix.formats.dump({"": db}, outfile, "arxml", arVersion=ar_version)
+    exported = outfile.getvalue()
+
+    # each element is allowed only once
+    assert exported.count(b"<CAN-FRAME-RX-BEHAVIOR>CAN-FD<") == 1
+    assert exported.count(b"<CAN-FRAME-TX-BEHAVIOR>CAN-FD<") == 1
+    assert canmatrix.formats.loads_flat(exported, "arxml").frames[0].is_fd
+
+
 def test_signal_group_system_name():
     """group name = I-SIGNAL-GROUP short name, sys_name = SHORT-NAME of the
     referenced SYSTEM-SIGNAL-GROUP; both must survive a re-export (#777)."""
